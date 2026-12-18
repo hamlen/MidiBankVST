@@ -79,7 +79,7 @@ tresult PLUGIN_API MidiBank::setState(IBStream* state)
 		LOG("MidiBank::setState failed.\n");
 		return kResultOk;
 	}
-	channel = val;
+	channel = ((0 <= val) && (val < num_channels)) ? val : 0;
 
 	LOG("MidiBank::setState exited successfully.\n");
 	return kResultOk;
@@ -271,10 +271,10 @@ tresult PLUGIN_API MidiBank::process(ProcessData& data)
 				if ((e.type == Event::EventTypes::kDataEvent) && (e.data.type == DataEvent::kMidiSysEx) &&
 					(e.data.size >= 3) && (e.data.bytes[0] == 0xF0) && (e.data.bytes[e.data.size - 1] == 0xF7))
 				{
-					Event e = {};
-					e.type = Event::EventTypes::kLegacyMIDICCOutEvent;
-					e.sampleOffset = sample;
-					e.midiCCOut.channel = channel;
+					Event out = {};
+					out.type = Event::EventTypes::kLegacyMIDICCOutEvent;
+					out.sampleOffset = sample;
+					out.midiCCOut.channel = channel;
 					if (e.data.bytes[1])
 					{
 						// sysex message F0 01 mm mm ... F7 = retransmit selected cc values of current bank
@@ -291,9 +291,9 @@ tresult PLUGIN_API MidiBank::process(ProcessData& data)
 								{
 									if (byte & 1)
 									{
-										e.midiCCOut.controlNumber = cc;
-										e.midiCCOut.value = midivals[channel][cc];
-										data.outputEvents->addEvent(e);
+										out.midiCCOut.controlNumber = cc;
+										out.midiCCOut.value = midivals[channel][cc];
+										data.outputEvents->addEvent(out);
 									}
 								}
 							}
@@ -304,13 +304,13 @@ tresult PLUGIN_API MidiBank::process(ProcessData& data)
 						// sysex message F0 00 F7 = zero all banks
 						if (data.outputEvents)
 						{
-							e.midiCCOut.value = 0;
+							out.midiCCOut.value = 0;
 							for (uint32 cc = 0; cc < num_controllers; ++cc)
 							{
 								if (midivals[channel][cc])
 								{
-									e.midiCCOut.controlNumber = cc;
-									data.outputEvents->addEvent(e);
+									out.midiCCOut.controlNumber = cc;
+									data.outputEvents->addEvent(out);
 								}
 							}
 						}
@@ -319,7 +319,7 @@ tresult PLUGIN_API MidiBank::process(ProcessData& data)
 						{
 							IParamValueQueue* q = data.outputParameterChanges->getParameterData(i);
 							const ParamID id = q->getParameterId();
-							if (id >= num_exposed_params)
+							if ((id >= num_exposed_params) && (id < num_exposed_params + num_channels * num_controllers))
 							{
 								const uint32 chan = (id - num_exposed_params) / num_controllers;
 								const uint32 cc = (id - num_exposed_params) % num_controllers;
@@ -337,10 +337,13 @@ tresult PLUGIN_API MidiBank::process(ProcessData& data)
 							{
 								if (midivals[chan][cc])
 								{
-									int32 dummy;
-									IParamValueQueue* q = data.outputParameterChanges->addParameterData(num_exposed_params + chan * num_controllers + cc, dummy);
-									if (q)
-										q->addPoint(sample, 0., dummy);
+									if (data.outputParameterChanges)
+									{
+										int32 dummy;
+										IParamValueQueue* q = data.outputParameterChanges->addParameterData(num_exposed_params + chan * num_controllers + cc, dummy);
+										if (q)
+											q->addPoint(sample, 0., dummy);
+									}
 									midivals[chan][cc] = 0;
 								}
 							}
