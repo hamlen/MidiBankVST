@@ -137,6 +137,32 @@ static inline int32 discretize(ParamValue value, int32 max_value)
 	return (discrete < 0) ? 0 : ((discrete > max_value) ? max_value : discrete);
 }
 
+static inline void silence_audio_outputs(const ProcessData& data)
+{
+	if (!data.outputs) return;
+
+	const bool is32bit = (data.symbolicSampleSize == kSample32);
+	const bool is64bit = (data.symbolicSampleSize == kSample64);
+	const size_t buffersize = static_cast<size_t>(((data.numSamples >= 0) ? data.numSamples : 0) * (is32bit ? sizeof(Sample32) : sizeof(Sample64)));
+	for (int32 i = 0; i < data.numOutputs; ++i)
+	{
+		AudioBusBuffers& bus = data.outputs[i];
+		const int32 n = (bus.numChannels > 64) ? 64 : bus.numChannels;
+		if ((buffersize > 0) && (n > 0))
+		{
+			if ((is32bit && bus.channelBuffers32) || (is64bit && bus.channelBuffers64))
+			{
+				for (int32 j = 0; j < n; ++j)
+				{
+					if (void* const buffer = is32bit ? static_cast<void*>(bus.channelBuffers32[j]) : static_cast<void*>(bus.channelBuffers64[j]))
+						memset(buffer, 0, buffersize);
+				}
+			}
+		}
+		bus.silenceFlags = (n <= 0) ? 0ULL : (n >= 64) ? ~0ULL : ((1ULL << n) - 1ULL);
+	}
+}
+
 tresult PLUGIN_API MidiBank::process(ProcessData& data)
 {
 	if (!data.processContext || data.numSamples < 0)
@@ -146,21 +172,7 @@ tresult PLUGIN_API MidiBank::process(ProcessData& data)
 	}
 
 	// We shouldn't be asked for any audio, but process it anyway (emit silence) to tolerate uncompliant hosts.
-	for (int32 i = 0; i < data.numOutputs; ++i)
-	{
-		for (int32 j = 0; j < data.outputs[i].numChannels; ++j)
-		{
-			bool is32bit = (data.symbolicSampleSize == kSample32);
-			if (is32bit || (data.symbolicSampleSize == kSample64))
-			{
-				void* channelbuffer = is32bit ? (void*)data.outputs[i].channelBuffers32[j] : (void*)data.outputs[i].channelBuffers64[j];
-				size_t datasize = is32bit ? sizeof(*data.outputs[i].channelBuffers32[j]) : sizeof(*data.outputs[i].channelBuffers64[j]);
-				if (channelbuffer)
-					memset(channelbuffer, 0, data.numSamples * datasize);
-			}
-		}
-		data.outputs[i].silenceFlags = (1ULL << data.outputs[i].numChannels) - 1;
-	}
+	silence_audio_outputs(data);
 
 	if (data.numSamples <= 0)
 		return kResultTrue;
